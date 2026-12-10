@@ -1,0 +1,15 @@
+/target/
+/.local/
+/runtime/
+/dist/
+
+# Local credentials and preferences
+.env
+.env.*
+*.dpapi
+settings.json
+
+# Personal media and generated subtitles
+*.mp3
+*.mp4
+*.srt
