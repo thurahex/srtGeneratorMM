@@ -3,12 +3,14 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 
+use crate::appearance::Theme;
 use crate::gemini::{Gemini, DEFAULT_MODEL};
 use crate::key_store;
 
 pub struct Settings {
     pub auto_correct: bool,
     pub zoom: f32,
+    pub theme: Theme,
     pub model: String,
     pub instructions: String,
     pub key: String,
@@ -32,6 +34,7 @@ impl Default for Settings {
         };
         Self {
             auto_correct: preferences["autoCorrect"].as_bool().unwrap_or(false),
+            theme: Theme::from_setting(preferences["theme"].as_str()),
             zoom: preferences["zoom"]
                 .as_f64()
                 .unwrap_or(1.0)
@@ -80,6 +83,7 @@ impl Settings {
             &json!({
                 "autoCorrect": self.auto_correct,
                 "zoom": self.zoom,
+                "theme": self.theme.setting(),
                 "model": self.model,
                 "instructions": self.instructions
             }),

@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod appearance;
 mod captions;
 mod engine;
 mod gemini;
@@ -13,19 +14,18 @@ use std::sync::{
     Arc,
 };
 
-use eframe::egui::{self, Color32, Frame, RichText};
+use appearance::{Palette, Theme};
+use eframe::egui::{self, Frame, RichText};
 use engine::{Engine, Event};
 use gemini::Gemini;
 use settings::Settings;
 
-const ACCENT: Color32 = Color32::from_rgb(107, 233, 187);
-const MUTED: Color32 = Color32::from_rgb(166, 187, 191);
-const SURFACE: Color32 = Color32::from_rgb(23, 38, 44);
+const CREDIT: &str = "https://github.com/thurahex";
 
 fn main() -> eframe::Result {
     let window = egui::ViewportBuilder::default()
-        .with_inner_size([650.0, 570.0])
-        .with_min_inner_size([410.0, 420.0])
+        .with_inner_size([660.0, 520.0])
+        .with_min_inner_size([400.0, 380.0])
         .with_drag_and_drop(true);
     eframe::run_native(
         "Myanmar SRT",
@@ -34,14 +34,8 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(|cc| {
-            let mut style = (*cc.egui_ctx.style()).clone();
-            style.visuals = egui::Visuals::dark();
-            style.visuals.panel_fill = Color32::from_rgb(13, 26, 31);
-            style.visuals.override_text_color = Some(Color32::from_rgb(240, 247, 246));
-            style.spacing.item_spacing = egui::vec2(10.0, 10.0);
-            style.spacing.button_padding = egui::vec2(14.0, 8.0);
-            cc.egui_ctx.set_style(style);
             let app = App::default();
+            appearance::apply(&cc.egui_ctx, app.settings.theme);
             cc.egui_ctx.set_zoom_factor(app.settings.zoom);
             Ok(Box::new(app))
         }),
@@ -319,39 +313,100 @@ impl App {
     }
 
     fn show_menu(&mut self, context: &egui::Context) {
-        egui::TopBottomPanel::top("menu").show(context, |ui| {
-            egui::menu::bar(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui
-                        .add_enabled(self.job.is_none(), egui::Button::new("Open media…"))
-                        .clicked()
-                    {
-                        ui.close_menu();
-                        self.browse();
-                    }
-                    if ui
-                        .add_enabled(
-                            self.job.is_none(),
-                            egui::Button::new("Correct existing SRT…"),
-                        )
-                        .clicked()
-                    {
-                        ui.close_menu();
-                        self.correct_existing(context);
-                    }
-                });
-                ui.menu_button("Settings", |ui| {
-                    for (label, panel) in [
-                        ("General", SettingsPanel::General),
-                        ("Customize", SettingsPanel::Customize),
-                        ("API Settings", SettingsPanel::Api),
-                    ] {
-                        if ui.button(label).clicked() {
-                            self.settings_panel = Some(panel);
+        let palette = self.settings.theme.palette();
+        egui::TopBottomPanel::top("menu")
+            .frame(
+                Frame::new()
+                    .fill(palette.surface)
+                    .inner_margin(egui::Margin::symmetric(14, 4)),
+            )
+            .show(context, |ui| {
+                egui::menu::bar(ui, |ui| {
+                    ui.menu_button("File", |ui| {
+                        if ui
+                            .add_enabled(self.job.is_none(), egui::Button::new("Open media…"))
+                            .clicked()
+                        {
                             ui.close_menu();
+                            self.browse();
                         }
-                    }
+                        if ui
+                            .add_enabled(
+                                self.job.is_none(),
+                                egui::Button::new("Correct existing SRT…"),
+                            )
+                            .clicked()
+                        {
+                            ui.close_menu();
+                            self.correct_existing(context);
+                        }
+                    });
+                    ui.menu_button("Settings", |ui| {
+                        for (label, panel) in [
+                            ("General", SettingsPanel::General),
+                            ("Customize", SettingsPanel::Customize),
+                            ("API Settings", SettingsPanel::Api),
+                        ] {
+                            if ui.button(label).clicked() {
+                                self.settings_panel = Some(panel);
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.theme_buttons(ui, context, true);
+                    });
                 });
+            });
+    }
+
+    fn theme_buttons(&mut self, ui: &mut egui::Ui, context: &egui::Context, reverse: bool) {
+        let mut themes = [(Theme::Light, "Light"), (Theme::Dark, "Dark")];
+        if reverse {
+            themes.reverse();
+        }
+        for (theme, label) in themes {
+            if ui
+                .selectable_label(self.settings.theme == theme, label)
+                .clicked()
+                && self.settings.theme != theme
+            {
+                self.settings.theme = theme;
+                appearance::apply(context, theme);
+                self.save_current_preferences();
+            }
+        }
+    }
+
+    fn save_current_preferences(&mut self) {
+        if let Err(error) = self.settings.save() {
+            self.status = format!("{error:#}");
+            self.error = true;
+        }
+    }
+
+    fn gemini_switch(&mut self, ui: &mut egui::Ui) {
+        ui.add_enabled_ui(self.job.is_none(), |ui| {
+            ui.horizontal(|ui| {
+                for (state, label) in [(false, "Off"), (true, "On")] {
+                    if ui
+                        .selectable_label(self.settings.auto_correct == state, label)
+                        .on_hover_text(if state {
+                            "Enable Gemini Fix"
+                        } else {
+                            "Disable Gemini Fix"
+                        })
+                        .clicked()
+                        && self.settings.auto_correct != state
+                    {
+                        self.settings.auto_correct = state;
+                        if self.job.is_none() && self.error {
+                            self.error = false;
+                            self.status.clear();
+                        }
+                        self.save_current_preferences();
+                    }
+                }
             });
         });
     }
@@ -371,17 +426,27 @@ impl App {
         egui::Window::new(title)
             .collapsible(false)
             .open(&mut open)
-            .default_width(380.0)
+            .default_width(360.0)
+            .default_height(260.0)
+            .max_width(440.0)
+            .max_height((context.screen_rect().height() - 96.0).clamp(130.0, 335.0))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .vscroll(true)
             .show(context, |ui| {
                 match panel {
                     SettingsPanel::General => {
-                        ui.checkbox(&mut self.settings.auto_correct, "Correct new subtitles with Gemini");
+                        ui.label(RichText::new("Gemini Fix for new exports").strong());
+                        self.gemini_switch(ui);
                         ui.label("When enabled, the app sends each subtitle’s text to Google for correction. Audio and video stay on your PC.");
                         if ui.button("Open API Settings").clicked() {
                             self.settings_panel = Some(SettingsPanel::Api);
                         }
                     }
                     SettingsPanel::Customize => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Appearance");
+                            self.theme_buttons(ui, context, false);
+                        });
                         if ui.add(egui::Slider::new(&mut self.settings.zoom, 0.85..=1.35)
                             .step_by(0.05).text("Interface scale")).changed() {
                             context.set_zoom_factor(self.settings.zoom);
@@ -393,8 +458,8 @@ impl App {
                     }
                     SettingsPanel::Api => {
                         ui.label("Gemini API key");
-                        ui.add(egui::TextEdit::singleline(&mut self.settings.key)
-                            .password(true).desired_width(f32::INFINITY));
+                        ui.add_sized([ui.available_width(), 28.0],
+                            egui::TextEdit::singleline(&mut self.settings.key).password(true));
                         ui.label("Save the key to encrypt it for your Windows account. Unsaved keys last for this session.");
                         ui.horizontal_wrapped(|ui| {
                             if ui.add_enabled(self.job.is_none() && !self.settings.key.trim().is_empty(), egui::Button::new("Save key locally")).clicked() {
@@ -412,8 +477,8 @@ impl App {
                             ui.label(&self.settings.key_notice);
                         }
                         ui.label("Gemini model");
-                        ui.add(egui::TextEdit::singleline(&mut self.settings.model)
-                            .desired_width(f32::INFINITY));
+                        ui.add_sized([ui.available_width(), 28.0],
+                            egui::TextEdit::singleline(&mut self.settings.model));
                         test = ui.add_enabled(self.job.is_none(), egui::Button::new("Test Burmese correction")).clicked();
                     }
                 }
@@ -444,6 +509,186 @@ impl App {
     }
 }
 
+impl App {
+    fn show_workspace(&mut self, ui: &mut egui::Ui, context: &egui::Context, palette: &Palette) {
+        ui.label(
+            RichText::new("Myanmar SRT")
+                .size(33.0)
+                .strong()
+                .color(palette.text),
+        );
+        ui.label(RichText::new("Turn Burmese speech into subtitles.").color(palette.secondary));
+        ui.add_space(10.0);
+
+        let hovering =
+            self.job.is_none() && context.input(|input| !input.raw.hovered_files.is_empty());
+        let selected = self.input.as_ref().map(|path| {
+            (
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                path.display().to_string(),
+            )
+        });
+        Frame::new()
+            .fill(if hovering {
+                palette.soft_accent
+            } else {
+                palette.surface
+            })
+            .stroke(egui::Stroke::new(
+                1.0_f32,
+                if hovering {
+                    palette.accent
+                } else {
+                    palette.border
+                },
+            ))
+            .corner_radius(12)
+            .inner_margin(18)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    let title = if hovering {
+                        "Drop to select media"
+                    } else if selected.is_some() {
+                        "Selected media"
+                    } else {
+                        "Drop an MP3 or MP4 here"
+                    };
+                    ui.label(RichText::new(title).size(18.0).strong().color(palette.text));
+                    if let Some((name, path)) = &selected {
+                        ui.label(RichText::new(name).color(palette.secondary))
+                            .on_hover_text(path);
+                    }
+                    if ui
+                        .add_enabled(self.job.is_none(), egui::Button::new("Browse files…"))
+                        .clicked()
+                    {
+                        self.browse();
+                    }
+                });
+            });
+
+        ui.add_space(5.0);
+        Frame::new()
+            .fill(palette.surface)
+            .stroke(egui::Stroke::new(1.0_f32, palette.border))
+            .corner_radius(12)
+            .inner_margin(14)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("Gemini Fix").strong().color(palette.text));
+                    self.gemini_switch(ui);
+                    if ui.button("API settings").clicked() {
+                        self.settings_panel = Some(SettingsPanel::Api);
+                    }
+                });
+                let note = match (
+                    self.settings.auto_correct,
+                    self.settings.key.trim().is_empty(),
+                ) {
+                    (false, _) => "Off · Export using offline transcription.",
+                    (true, true) => "On · Add your Gemini API key before exporting.",
+                    (true, false) => "On · Send subtitle text to Gemini for proofreading.",
+                };
+                ui.label(RichText::new(note).color(palette.secondary));
+            });
+
+        ui.add_space(5.0);
+        ui.horizontal_wrapped(|ui| {
+            let can_start = self.input.is_some() && self.job.is_none();
+            let generate = if can_start {
+                egui::Button::new(
+                    RichText::new("Generate SRT")
+                        .strong()
+                        .color(palette.accent_text),
+                )
+                .fill(palette.accent)
+            } else {
+                egui::Button::new("Generate SRT")
+            };
+            if ui
+                .add_enabled(can_start, generate.min_size(egui::vec2(132.0, 34.0)))
+                .clicked()
+            {
+                self.start(context);
+            }
+            if let Some(job) = &self.job {
+                let stopping = job.cancel.load(Ordering::Relaxed);
+                if ui
+                    .add_enabled(!stopping, egui::Button::new("Cancel"))
+                    .clicked()
+                {
+                    job.cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            if self.saved.is_some() && ui.button("Open output folder").clicked() {
+                self.open_output();
+            }
+        });
+
+        if let Some(job) = &self.job {
+            if let Some(fraction) = job.fraction {
+                ui.add(egui::ProgressBar::new(fraction).show_percentage());
+            } else {
+                ui.spinner();
+            }
+        }
+        if !self.status.is_empty() {
+            let color = if self.error {
+                palette.error
+            } else {
+                palette.text
+            };
+            let stopping = self
+                .job
+                .as_ref()
+                .is_some_and(|job| job.cancel.load(Ordering::Relaxed));
+            ui.label(
+                RichText::new(if stopping {
+                    "Cancelling…"
+                } else {
+                    &self.status
+                })
+                .color(color),
+            );
+            if self.error && ui.button("Copy error details").clicked() {
+                context.copy_text(self.status.clone());
+            }
+        }
+        if let Some(path) = &self.saved {
+            ui.label(RichText::new(path.display().to_string()).color(palette.secondary));
+        }
+
+        ui.add_space(10.0);
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new("Created by")
+                    .size(14.0)
+                    .color(palette.secondary),
+            );
+            ui.hyperlink_to(RichText::new("thurahex on GitHub").size(14.0), CREDIT);
+        });
+    }
+
+    fn open_output(&mut self) {
+        if let Some(folder) = self.saved.as_deref().and_then(Path::parent) {
+            if let Err(error) = std::process::Command::new("explorer.exe")
+                .env_remove("GEMINI_API_KEY")
+                .arg(folder)
+                .spawn()
+            {
+                self.status = format!("Could not open the output folder. {error}");
+                self.error = true;
+            }
+        }
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, context: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
@@ -459,160 +704,29 @@ impl eframe::App for App {
                 self.select(path);
             }
         }
-        let hovering =
-            self.job.is_none() && context.input(|input| !input.raw.hovered_files.is_empty());
 
+        let palette = self.settings.theme.palette();
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(context.style().visuals.panel_fill)
-                    .inner_margin(24),
+                    .fill(palette.background)
+                    .inner_margin(egui::Margin::symmetric(20, 22)),
             )
             .show(context, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.set_max_width(800.0);
-                        ui.label(
-                            RichText::new("LOCAL BURMESE TRANSCRIPTION")
-                                .size(12.0)
-                                .strong()
-                                .color(ACCENT),
-                        );
-                        ui.label(RichText::new("Myanmar SRT").size(36.0).strong());
-                        ui.label(
-                            RichText::new("Generate Burmese subtitles from an MP3 or MP4.")
-                                .size(16.0)
-                                .color(MUTED),
-                        );
-                        ui.add_space(12.0);
-
-                        Frame::new()
-                            .fill(if hovering {
-                                Color32::from_rgb(29, 66, 60)
-                            } else {
-                                SURFACE
-                            })
-                            .stroke(egui::Stroke::new(
-                                1.0_f32,
-                                if hovering {
-                                    ACCENT
-                                } else {
-                                    Color32::from_rgb(58, 79, 85)
+                        let width = ui.available_width().min(530.0);
+                        ui.vertical_centered(|ui| {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(width, 0.0),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(width);
+                                    self.show_workspace(ui, context, &palette);
                                 },
-                            ))
-                            .corner_radius(12.0)
-                            .inner_margin(20)
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.vertical_centered(|ui| {
-                                    ui.label(
-                                        RichText::new(if hovering {
-                                            "Drop to select media"
-                                        } else {
-                                            "Drop an MP3 or MP4 here"
-                                        })
-                                        .size(19.0)
-                                        .strong(),
-                                    );
-                                    if ui
-                                        .add_enabled(
-                                            self.job.is_none(),
-                                            egui::Button::new("Browse files…"),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.browse();
-                                    }
-                                });
-                            });
-
-                        if let Some(input) = &self.input {
-                            ui.label(RichText::new("Selected file").small().color(MUTED));
-                            ui.label(input.file_name().unwrap_or_default().to_string_lossy())
-                                .on_hover_text(input.display().to_string());
-                        }
-                        ui.add_space(5.0);
-                        ui.horizontal_wrapped(|ui| {
-                            let button = if self.input.is_some() && self.job.is_none() {
-                                egui::Button::new(
-                                    RichText::new("Generate SRT")
-                                        .strong()
-                                        .color(Color32::from_rgb(12, 32, 29)),
-                                )
-                                .fill(ACCENT)
-                            } else {
-                                egui::Button::new("Generate SRT")
-                            };
-                            if ui
-                                .add_enabled(self.input.is_some() && self.job.is_none(), button)
-                                .clicked()
-                            {
-                                self.start(context);
-                            }
-                            if let Some(job) = &self.job {
-                                let stopping = job.cancel.load(Ordering::Relaxed);
-                                if ui
-                                    .add_enabled(!stopping, egui::Button::new("Cancel"))
-                                    .clicked()
-                                {
-                                    job.cancel.store(true, Ordering::Relaxed);
-                                }
-                            }
-                            #[cfg(windows)]
-                            if let Some(path) = &self.saved {
-                                if ui.button("Open output folder").clicked() {
-                                    if let Some(folder) = path.parent() {
-                                        if let Err(error) =
-                                            std::process::Command::new("explorer.exe")
-                                                .env_remove("GEMINI_API_KEY")
-                                                .arg(folder)
-                                                .spawn()
-                                        {
-                                            self.status = format!(
-                                                "Could not open the output folder. {error}"
-                                            );
-                                            self.error = true;
-                                        }
-                                    }
-                                }
-                            }
+                            );
                         });
-
-                        if let Some(job) = &self.job {
-                            if let Some(fraction) = job.fraction {
-                                ui.add(
-                                    egui::ProgressBar::new(fraction)
-                                        .show_percentage()
-                                        .fill(ACCENT),
-                                );
-                            } else {
-                                ui.spinner();
-                            }
-                        }
-                        if !self.status.is_empty() {
-                            let color = if self.error {
-                                Color32::from_rgb(255, 176, 162)
-                            } else {
-                                MUTED
-                            };
-                            let status = if self
-                                .job
-                                .as_ref()
-                                .is_some_and(|job| job.cancel.load(Ordering::Relaxed))
-                            {
-                                "Cancelling…"
-                            } else {
-                                &self.status
-                            };
-                            ui.label(RichText::new(status).color(color));
-                            if self.error && ui.button("Copy error details").clicked() {
-                                context.copy_text(self.status.clone());
-                            }
-                        }
-                        if let Some(path) = &self.saved {
-                            ui.label(path.display().to_string());
-                        }
                     });
             });
         self.show_settings(context);
